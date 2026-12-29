@@ -1,36 +1,100 @@
-# UmrahQu Admin
+# UmrahQu Admin Dashboard
 
-Panel admin responsif berbasis Next.js untuk mengelola operasional perjalanan umrah. Semua data operasional dibaca dan ditulis ke Supabase; tidak ada data demo bawaan.
+Platform manajemen dan operasional internal **UmrahQu** untuk tim **Admin**, **Operational**, dan **Finance**.
 
-## Menjalankan lokal
+Dibangun dengan stack minimal dan bersih: **Next.js 16 (App Router)**, **shadcn/ui**, **Tailwind CSS v4**, serta **Supabase** khusus untuk database, autentikasi, dan Realtime.
+
+---
+
+## Quick Start
+
+Pastikan telah memasang **Node.js 20+** dan **npm**.
 
 ```bash
+# 1. Pasang dependensi
 npm install
+
+# 2. Salin konfigurasi lingkungan
 cp .env.example .env.local
+
+# 3. Isi variabel Supabase (jangan gunakan service_role di NEXT_PUBLIC_*)
+# NEXT_PUBLIC_SUPABASE_URL=...
+# NEXT_PUBLIC_SUPABASE_ANON_KEY=...
+
+# 4. Jalankan server pengembangan
 npm run dev
 ```
 
-Isi `NEXT_PUBLIC_SUPABASE_URL` dan `NEXT_PUBLIC_SUPABASE_ANON_KEY` menggunakan URL proyek dan publishable key Supabase. Jangan pernah menaruh `service_role` key atau password database di variabel `NEXT_PUBLIC_*`.
+Buka [http://localhost:3000](http://localhost:3000) dan login menggunakan akun staf yang memiliki claim `app_metadata.role` sesuai peran.
+
+---
+
+## Peran & Hak Akses (RBAC)
+
+Akses dibaca strictly dari **`app_metadata.role`** di Supabase Auth (bukan `user_metadata.role`) dan dipusatkan di [`config/permissions.ts`](./config/permissions.ts).
+
+| Role (`app_metadata.role`) | Tanggung Jawab | Akses Utama |
+| :--- | :--- | :--- |
+| **`admin`** | Super Admin & Marketplace Admin | Akses penuh seluruh modul & **Konfigurasi Platform** |
+| **`operational`** | Operasional & Dukungan | Penuh pada pengajuan/dokumen mitra, komplain, ulasan, FAQ, website & domain; `approve/reject` pada mitra travel; tidak bisa akses **Rekening PT** |
+| **`finance`** | Tim Keuangan | Penuh pada transaksi, invoice, deposit, top up, pencairan cashback, dan rekening PT; tidak bisa akses kemitraan, website/domain, master non-paket, atau manajemen pengguna |
+
+---
 
 ## Menyiapkan Supabase
 
-1. Jalankan isi [`supabase/schema.sql`](./supabase/schema.sql) melalui SQL Editor Supabase. Skrip membuat tabel operasional, policy RLS admin, dan menambahkan tabel ke publikasi Realtime.
-2. Buat akun admin melalui Supabase Authentication.
-3. Tetapkan `app_metadata.role` menjadi `admin` untuk akun tersebut dari lingkungan tepercaya (Supabase Dashboard atau server admin). Jangan memberi role admin dari browser.
-4. Masuk ke panel menggunakan akun admin tadi.
+Semua skrip SQL tersedia di folder [`supabase/`](./supabase):
 
-Kebijakan Row Level Security membatasi seluruh tabel pada pengguna terautentikasi yang memiliki claim `app_metadata.role = 'admin'`. Modul yang belum memiliki tabel khusus menggunakan `admin_records` dengan kolom `module` untuk memisahkan jenis data. Set `app_metadata.role` hanya dari lingkungan tepercaya, bukan dari browser.
+1. **[`supabase/schema.sql`](./supabase/schema.sql)** — Membuat tabel operasional inti (`travels`, `packages`, `bookings`, `payments`, `faqs`, `admin_records`), publikasi Realtime, dan policy RLS dasar.
+2. **[`supabase/rbac-policies.sql`](./supabase/rbac-policies.sql)** *(opsional, tinjau dulu)* — Menggantikan policy admin tunggal menjadi policy multi-role (`admin`, `operational`, `finance`) berbasis `auth.jwt() -> 'app_metadata' ->> 'role'`.
+3. **[`supabase/prd-business-rules.sql`](./supabase/prd-business-rules.sql)** *(opsional, tinjau dulu)* — Menambahkan kolom & enum bisnis PRD pada `public.packages` (`commission_amount`, `commission_deduction_trigger`, `cashback_delivery_method`, `is_shared_to_marketplace`), CHECK constraint integritas komisi/cashback, serta trigger proteksi visibilitas marketplace.
+4. **[`supabase/demo-seed.sql`](./supabase/demo-seed.sql)** *(opsional)* — Mengisi contoh travel, paket, dan FAQ berlabel `DEMO`.
 
-Setelah SQL berhasil dijalankan dan akun admin disiapkan, login memakai Supabase Auth. Perubahan data pada tabel yang terdaftar di `supabase_realtime` akan ditampilkan tanpa reload. Jika koneksi Realtime terputus sementara, aplikasi mencoba menyambungkan ulang otomatis dan menampilkan statusnya. Tanpa konfigurasi Supabase, aplikasi menampilkan instruksi konfigurasi—bukan data tiruan.
+Untuk memberikan akses role ke sebuah akun di **Supabase SQL Editor**:
 
-Untuk mengisi travel, paket, dan FAQ dengan konten contoh, jalankan [`supabase/demo-seed.sql`](./supabase/demo-seed.sql) secara terpisah di SQL Editor. Semua record diberi label `DEMO`, FAQ tetap draft, dan tidak ada booking atau pembayaran palsu. Database proyek ini digunakan bersama, jadi record demo juga terlihat oleh aplikasi lain yang memakai tabel yang sama.
+```sql
+update auth.users
+set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"role": "admin"}'::jsonb
+where email = 'email-staf@domain.com';
+```
 
-Panel mendukung navigasi menu, filter, pagination, ekspor CSV, tambah/edit data, tema terang/gelap, dan tampilan seluler. Statistik serta grafik dihitung dari data Supabase yang tersedia.
+Ganti `"admin"` dengan `"operational"` atau `"finance"` sesuai kebutuhan.
 
-## Perintah validasi
+---
+
+## Skrip Penting (`package.json`)
 
 ```bash
-npm run typecheck
-npm run build
-npm audit --omit=dev
+npm run dev        # Menjalankan Next.js dev server
+npm run build      # Build produksi (Turbopack)
+npm run start      # Menjalankan hasil build produksi
+npm run typecheck  # Memeriksa validitas tipe TypeScript (tsc --noEmit)
 ```
+
+---
+
+## Ringkasan Arsitektur & Route
+
+Aplikasi memakai **Next.js App Router** dengan Route Groups (`app/(auth)/` dan `app/(dashboard)/`) untuk URL bersih:
+
+- **Auth:** `/login`, `/reset-password`
+- **Dashboard & Pesanan:** `/`, `/analytics`, `/orders-dashboard`, `/bookings`, `/notifications`
+- **Keuangan & Deposit:** `/finance`, `/transactions`, `/invoices`, `/finance/bank-accounts`, `/deposits`, `/deposits/topups`, `/withdraws`
+- **Kemitraan & Website:** `/travels`, `/travels/registrations`, `/travels/documents`, `/domains`, `/websites`
+- **Master Data:** `/packages`, `/categories`, `/agent-questions`, `/hotels`, `/airlines`
+- **Dukungan:** `/complaints`, `/reviews`, `/faqs`
+- **Administrator & Sistem:** `/users`, `/activity-logs`, `/settings`
+
+Panduan detail struktur folder, aliran data Realtime, RBAC, dan aturan bisnis ada di **[`ARCHITECTURE.md`](./ARCHITECTURE.md)**.
+
+---
+
+## Seri Tutorial Pengembang
+
+- **[Indeks Tutorial & Peta Jalan Onboarding](./docs/tutorials/README.md)**
+- [01. Setup Lingkungan Lokal](./docs/tutorials/01-local-environment-setup.md)
+- [02. Tur Arsitektur & Codebase](./docs/tutorials/02-architecture-and-codebase-tour.md)
+- [03. Panduan Membuat Fitur Baru](./docs/tutorials/03-creating-a-new-feature-guide.md)
+- [04. Alur Database & Supabase](./docs/tutorials/04-database-and-supabase-workflow.md)
+- [05. Pola Form, Tabel & UI](./docs/tutorials/05-forms-tables-and-ui-patterns.md)
+- [06. Troubleshooting & Gotchas](./docs/tutorials/06-troubleshooting-and-gotchas.md)
